@@ -25,7 +25,13 @@ enum AppState {
     STATE_ADD_TEXT
 };
 
+enum TextSource {
+    TEXT_SOURCE_DEFAULT,  // Стандартные тексты (русские/английские)
+    TEXT_SOURCE_CUSTOM    // Пользовательские тексты
+};
+
 AppState currentState = STATE_MAIN_MENU;
+TextSource currentTextSource = TEXT_SOURCE_DEFAULT;
 
 // Настройки
 bool isDarkTheme = false;
@@ -47,8 +53,13 @@ Statistics stats;
 std::wstring targetText;
 std::wstring typedText;
 std::wstring inputBuffer;
+std::wstring nextText; // Предиктивно сгенерированный следующий текст
+std::vector<bool> charHadError; // Отслеживание ошибок для каждого символа
+int lastUsedTextIndex = -1; // Индекс последнего использованного текста
 DWORD startTime = 0;
 bool trainingActive = false;
+bool lastCharWasCorrect = true;
+bool currentCharBold = true; // Для мигания текущего символа
 
 // Тексты для тренировки
 std::vector<std::wstring> russianTexts;
@@ -63,13 +74,13 @@ COLORREF LIGHT_TEXT_COLOR = RGB(45, 52, 54);
 COLORREF LIGHT_BUTTON_COLOR = RGB(255, 240, 245);
 COLORREF LIGHT_BORDER_COLOR = RGB(51, 51, 51);
 
-// Цвета для темной темы
-COLORREF DARK_BG_START = RGB(22, 33, 62);
-COLORREF DARK_BG_END = RGB(26, 26, 46);
-COLORREF DARK_RECT_COLOR = RGB(15, 52, 96);
-COLORREF DARK_TEXT_COLOR = RGB(233, 69, 96);
-COLORREF DARK_BUTTON_COLOR = RGB(22, 33, 62);
-COLORREF DARK_BORDER_COLOR = RGB(233, 69, 96);
+// Цвета для темной темы (нормальные)
+COLORREF DARK_BG_START = RGB(26, 26, 46);
+COLORREF DARK_BG_END = RGB(18, 18, 32);
+COLORREF DARK_RECT_COLOR = RGB(35, 35, 55);
+COLORREF DARK_TEXT_COLOR = RGB(220, 220, 230);
+COLORREF DARK_BUTTON_COLOR = RGB(45, 45, 65);
+COLORREF DARK_BORDER_COLOR = RGB(100, 100, 120);
 
 // Локализация
 struct LocaleStrings {
@@ -93,16 +104,21 @@ struct LocaleStrings {
     const wchar_t* addTextTitle;
     const wchar_t* addTextHint;
     const wchar_t* buttonSave;
+    const wchar_t* themeDark;
+    const wchar_t* themeLight;
+    const wchar_t* customTextsTitle;
+    const wchar_t* noCustomTexts;
+    const wchar_t* buttonDelete;
 };
 
 LocaleStrings russianStrings = {
-    L"Тренажер печати",
+    L"Kostik Trainer",
     L"Начать тренировку",
     L"Статистика",
     L"Выход",
     L"Назад",
     L"Новый текст",
-    L"Добавить текст",
+    L"Мои тексты",
     L"Статистика",
     L"Средняя скорость:",
     L"Лучшая скорость:",
@@ -110,22 +126,27 @@ LocaleStrings russianStrings = {
     L"Завершено тренировок:",
     L"Данные сохраняются автоматически",
     L"Начнем тренировку",
-    L"Зеленый: введено | Жирный: текущий | Черный: не введено | _ = пробел",
+    L"Зеленый: правильно | Оранжевый: с ошибкой | Красный: текущий | Серый: не введено",
     L"Отлично! Завершено!",
     L"English",
     L"Добавить свой текст",
     L"Введите текст для тренировки:",
-    L"Сохранить"
+    L"Сохранить",
+    L"Темная",
+    L"Светлая",
+    L"Мои тексты:",
+    L"Нет сохраненных текстов",
+    L"Удалить"
 };
 
 LocaleStrings englishStrings = {
-    L"Typing Trainer",
-    L"Press Start",
+    L"Kostik Trainer",
+    L"Start Training",
     L"Statistics",
     L"Exit",
     L"Back",
     L"New Text",
-    L"Add Text",
+    L"My Texts",
     L"Statistics",
     L"Average Speed:",
     L"Best Speed:",
@@ -133,12 +154,17 @@ LocaleStrings englishStrings = {
     L"Completed Trainings:",
     L"Data is automatically saved",
     L"Let's start training",
-    L"Green: typed | Bold: current | Black: not typed | _ = space",
+    L"Green: correct | Orange: with error | Red: current | Gray: not typed",
     L"Great job! Complete!",
     L"Russian",
     L"Add Custom Text",
     L"Enter text for training:",
-    L"Save"
+    L"Save",
+    L"Dark",
+    L"Light",
+    L"My Texts:",
+    L"No saved texts",
+    L"Delete"
 };
 
 LocaleStrings* currentLocale = &russianStrings;
@@ -179,6 +205,45 @@ void DrawGradient(HDC hdc, RECT rect, COLORREF color1, COLORREF color2) {
         FillRect(hdc, &lineRect, brush);
         DeleteObject(brush);
     }
+}
+
+// Функция для рисования компактного триггера
+void DrawToggle(HDC hdc, RECT rect, bool isOn, const wchar_t* label) {
+    // Фон триггера
+    COLORREF toggleColor = isOn ? RGB(100, 200, 100) : RGB(200, 100, 100);
+    HBRUSH toggleBrush = CreateSolidBrush(toggleColor);
+    HPEN togglePen = CreatePen(PS_SOLID, 2, GetBorderColor());
+    
+    SelectObject(hdc, toggleBrush);
+    SelectObject(hdc, togglePen);
+    
+    int toggleWidth = 60;
+    int toggleHeight = 30;
+    RECT toggleRect = {rect.left, rect.top, rect.left + toggleWidth, rect.top + toggleHeight};
+    RoundRect(hdc, toggleRect.left, toggleRect.top, toggleRect.right, toggleRect.bottom, 15, 15);
+    
+    // Кружок переключателя
+    int circleX = isOn ? toggleRect.right - 15 : toggleRect.left + 15;
+    int circleY = (toggleRect.top + toggleRect.bottom) / 2;
+    HBRUSH circleBrush = CreateSolidBrush(RGB(255, 255, 255));
+    SelectObject(hdc, circleBrush);
+    Ellipse(hdc, circleX - 12, circleY - 12, circleX + 12, circleY + 12);
+    
+    // Текст метки
+    HFONT smallFont = CreateFont(14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    SelectObject(hdc, smallFont);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, GetTextColor());
+    
+    RECT labelRect = {toggleRect.left, toggleRect.bottom + 5, toggleRect.right, toggleRect.bottom + 25};
+    DrawText(hdc, label, -1, &labelRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    
+    DeleteObject(toggleBrush);
+    DeleteObject(togglePen);
+    DeleteObject(circleBrush);
+    DeleteObject(smallFont);
 }
 
 // Функция для рисования кнопки
@@ -225,7 +290,7 @@ void InitializeDefaultTexts() {
 void GenerateRandomText() {
     std::vector<std::wstring>* texts = nullptr;
     
-    if (!customTexts.empty()) {
+    if (currentTextSource == TEXT_SOURCE_CUSTOM && !customTexts.empty()) {
         texts = &customTexts;
     } else if (isRussianLanguage) {
         texts = &russianTexts;
@@ -234,11 +299,72 @@ void GenerateRandomText() {
     }
     
     if (texts && !texts->empty()) {
-        int index = rand() % texts->size();
+        int index;
+        // Если текстов больше одного, выбираем другой текст (не последний использованный)
+        if (texts->size() > 1) {
+            do {
+                index = rand() % texts->size();
+            } while (index == lastUsedTextIndex);
+        } else {
+            index = 0;
+        }
+        
+        lastUsedTextIndex = index;
         targetText = (*texts)[index];
         typedText.clear();
+        charHadError.clear();
+        charHadError.resize(targetText.length(), false);
+        lastCharWasCorrect = true;
         trainingActive = true;
         startTime = GetTickCount();
+        
+        // Предиктивно генерируем следующий текст
+        int nextIndex;
+        if (texts->size() > 1) {
+            do {
+                nextIndex = rand() % texts->size();
+            } while (nextIndex == index);
+        } else {
+            nextIndex = 0;
+        }
+        nextText = (*texts)[nextIndex];
+    }
+}
+
+// Применить предиктивно сгенерированный текст
+void ApplyNextText() {
+    if (!nextText.empty()) {
+        targetText = nextText;
+        typedText.clear();
+        charHadError.clear();
+        charHadError.resize(targetText.length(), false);
+        lastCharWasCorrect = true;
+        trainingActive = true;
+        startTime = GetTickCount();
+        
+        // Генерируем следующий текст для следующего раза
+        std::vector<std::wstring>* texts = nullptr;
+        if (currentTextSource == TEXT_SOURCE_CUSTOM && !customTexts.empty()) {
+            texts = &customTexts;
+        } else if (isRussianLanguage) {
+            texts = &russianTexts;
+        } else {
+            texts = &englishTexts;
+        }
+        
+        if (texts && !texts->empty()) {
+            int nextIndex;
+            if (texts->size() > 1) {
+                do {
+                    nextIndex = rand() % texts->size();
+                } while (nextIndex == lastUsedTextIndex);
+            } else {
+                nextIndex = 0;
+            }
+            nextText = (*texts)[nextIndex];
+        }
+    } else {
+        GenerateRandomText();
     }
 }
 
@@ -316,49 +442,51 @@ void DrawMainMenu(HDC hdc, RECT clientRect) {
     COLORREF bgEnd = isDarkTheme ? DARK_BG_END : LIGHT_BG_END;
     DrawGradient(hdc, clientRect, bgStart, bgEnd);
     
-    // Верхний прямоугольник с заголовком
-    RECT headerRect = {0, 0, clientRect.right, 150};
-    HBRUSH headerBrush = CreateSolidBrush(GetRectColor());
-    HPEN headerPen = CreatePen(PS_SOLID, 1, GetBorderColor());
-    SelectObject(hdc, headerBrush);
-    SelectObject(hdc, headerPen);
-    Rectangle(hdc, headerRect.left, headerRect.top, headerRect.right, headerRect.bottom);
-    
-    // Заголовок
+    // Заголовок (без рамки, просто текст)
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, GetTextColor());
-    HFONT titleFont = CreateFont(32, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+    HFONT titleFont = CreateFont(40, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     SelectObject(hdc, titleFont);
-    DrawText(hdc, currentLocale->appTitle, -1, &headerRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     
-    // Кнопки
+    RECT titleRect = {0, 60, clientRect.right, 120};
+    DrawText(hdc, L"Kostik Trainer", -1, &titleRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    
+    // Кнопки (отцентрированы по X и Y)
     int centerX = clientRect.right / 2;
     int centerY = clientRect.bottom / 2;
+    int btnWidth = 300;
+    int btnHeight = 60;
+    int spacing = 20;
+    int totalHeight = btnHeight * 3 + spacing * 2;
+    int startY = centerY - totalHeight / 2;
     
-    RECT startBtn = {centerX - 200, centerY - 120, centerX + 200, centerY - 20};
+    RECT startBtn = {centerX - btnWidth/2, startY, centerX + btnWidth/2, startY + btnHeight};
     DrawButton(hdc, startBtn, currentLocale->buttonStart);
     
-    RECT statsBtn = {centerX - 200, centerY + 10, centerX + 200, centerY + 110};
+    RECT statsBtn = {centerX - btnWidth/2, startY + btnHeight + spacing, centerX + btnWidth/2, startY + btnHeight*2 + spacing};
     DrawButton(hdc, statsBtn, currentLocale->buttonStatistics);
     
-    RECT addTextBtn = {centerX - 200, centerY + 140, centerX + 200, centerY + 240};
+    RECT addTextBtn = {centerX - btnWidth/2, startY + btnHeight*2 + spacing*2, centerX + btnWidth/2, startY + btnHeight*3 + spacing*2};
     DrawButton(hdc, addTextBtn, currentLocale->buttonAddText);
     
-    // Нижние кнопки
-    RECT themeBtn = {20, clientRect.bottom - 60, 120, clientRect.bottom - 20};
-    DrawButton(hdc, themeBtn, isDarkTheme ? L"Light" : L"Dark");
+    // Нижние элементы управления (компактно в одну линию)
+    int bottomY = clientRect.bottom - 50;
     
-    RECT langBtn = {centerX - 60, clientRect.bottom - 60, centerX + 60, clientRect.bottom - 20};
+    // Триггер темы
+    RECT themeToggleRect = {20, bottomY - 15, 80, bottomY + 15};
+    DrawToggle(hdc, themeToggleRect, isDarkTheme, isDarkTheme ? currentLocale->themeDark : currentLocale->themeLight);
+    
+    // Кнопка языка
+    RECT langBtn = {100, bottomY - 20, 200, bottomY + 20};
     DrawButton(hdc, langBtn, currentLocale->languageSwitch);
     
-    RECT exitBtn = {clientRect.right - 120, clientRect.bottom - 60, clientRect.right - 20, clientRect.bottom - 20};
+    // Кнопка выхода
+    RECT exitBtn = {clientRect.right - 120, bottomY - 20, clientRect.right - 20, bottomY + 20};
     DrawButton(hdc, exitBtn, currentLocale->buttonExit);
     
     DeleteObject(titleFont);
-    DeleteObject(headerBrush);
-    DeleteObject(headerPen);
 }
 
 // Рисование статистики
@@ -455,7 +583,7 @@ void DrawTrainer(HDC hdc, RECT clientRect) {
     
     for (size_t i = 0; i < targetText.length(); i++) {
         wchar_t ch = targetText[i];
-        wchar_t displayCh = (ch == L' ') ? L'_' : ch;
+        wchar_t displayCh = ch; // Пробел остается пробелом
         
         wchar_t str[2] = {displayCh, 0};
         
@@ -469,24 +597,35 @@ void DrawTrainer(HDC hdc, RECT clientRect) {
         }
         
         if (i < typedText.length()) {
-            // Введенный символ - зеленый
-            SetTextColor(hdc, RGB(0, 200, 0));
+            // Введенный символ - зеленый если без ошибок, оранжевый если была ошибка
+            if (charHadError[i]) {
+                SetTextColor(hdc, RGB(255, 165, 0)); // Оранжевый
+            } else {
+                SetTextColor(hdc, RGB(0, 200, 0)); // Зеленый
+            }
             SelectObject(hdc, textFont);
         } else if (i == typedText.length()) {
-            // Текущий символ - жирный и крупнее
-            HFONT boldFont = CreateFont(40, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Consolas");
-            SelectObject(hdc, boldFont);
-            SetTextColor(hdc, RGB(255, 0, 0)); // Красный для текущего
+            // Текущий символ - мигающий жирный красный
+            HFONT currentFont;
+            if (currentCharBold) {
+                currentFont = CreateFont(40, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                    CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Consolas");
+            } else {
+                currentFont = CreateFont(36, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                    CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Consolas");
+            }
+            SelectObject(hdc, currentFont);
+            SetTextColor(hdc, RGB(255, 0, 0)); // Красный
             TextOut(hdc, x, y - 2, str, 1);
-            DeleteObject(boldFont);
+            DeleteObject(currentFont);
             SelectObject(hdc, textFont);
             x += size.cx;
             continue;
         } else {
-            // Не введенный символ
-            SetTextColor(hdc, GetTextColor());
+            // Не введенный символ - серый
+            SetTextColor(hdc, isDarkTheme ? RGB(120, 120, 140) : RGB(150, 150, 150));
             SelectObject(hdc, textFont);
         }
         
@@ -503,17 +642,9 @@ void DrawTrainer(HDC hdc, RECT clientRect) {
         int speed = (static_cast<int>(targetText.length()) * 60) / timeSeconds;
         UpdateStatistics(static_cast<int>(targetText.length()), speed, timeSeconds);
         
-        // Сообщение о завершении
-        wchar_t msg[256];
-        wsprintf(msg, L"%s\n\n%s: %d CPM\n%s: %d %s", 
-            currentLocale->trainerComplete,
-            isRussianLanguage ? L"Скорость" : L"Speed",
-            speed,
-            isRussianLanguage ? L"Время" : L"Time",
-            timeSeconds,
-            isRussianLanguage ? L"сек" : L"sec");
-        MessageBox(hwndMain, msg, currentLocale->appTitle, MB_OK | MB_ICONINFORMATION);
-        GenerateRandomText();
+        // Мгновенно применяем предиктивно сгенерированный текст
+        ApplyNextText();
+        InvalidateRect(hwndMain, NULL, TRUE);
     }
     
     // Подсказка
@@ -526,12 +657,18 @@ void DrawTrainer(HDC hdc, RECT clientRect) {
     RECT hintRect = {50, y, clientRect.right - 50, y + 60};
     DrawText(hdc, currentLocale->trainerHint, -1, &hintRect, DT_CENTER | DT_WORDBREAK);
     
-    // Кнопки
+    // Триггер выбора источника текстов (если есть пользовательские)
+    if (!customTexts.empty()) {
+        RECT sourceToggleRect = {clientRect.right - 180, 20, clientRect.right - 120, 50};
+        DrawToggle(hdc, sourceToggleRect, currentTextSource == TEXT_SOURCE_CUSTOM,
+            (currentTextSource == TEXT_SOURCE_CUSTOM) 
+                ? (isRussianLanguage ? L"Мои" : L"Custom")
+                : (isRussianLanguage ? L"Станд." : L"Default"));
+    }
+    
+    // Кнопка назад
     RECT backBtn = {20, clientRect.bottom - 70, 220, clientRect.bottom - 20};
     DrawButton(hdc, backBtn, currentLocale->buttonBack);
-    
-    RECT newTextBtn = {clientRect.right - 220, clientRect.bottom - 70, clientRect.right - 20, clientRect.bottom - 20};
-    DrawButton(hdc, newTextBtn, currentLocale->buttonNewText);
     
     DeleteObject(titleFont);
     DeleteObject(textFont);
@@ -551,29 +688,31 @@ void DrawAddText(HDC hdc, RECT clientRect) {
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     
-    HFONT textFont = CreateFont(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    HFONT textFont = CreateFont(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     
     int centerX = clientRect.right / 2;
-    int startY = 80;
+    int startY = 30;
     
     // Заголовок
     RECT titleRect = {0, startY, clientRect.right, startY + 40};
     SelectObject(hdc, titleFont);
     DrawText(hdc, currentLocale->addTextTitle, -1, &titleRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     
-    startY += 80;
-    
-    // Подсказка
-    SelectObject(hdc, textFont);
-    RECT hintRect = {50, startY, clientRect.right - 50, startY + 30};
-    DrawText(hdc, currentLocale->addTextHint, -1, &hintRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    
     startY += 60;
     
-    // Рамка для текста
-    RECT inputRect = {50, startY, clientRect.right - 50, startY + 200};
+    // Левая часть - ввод нового текста
+    int leftWidth = clientRect.right / 2 - 30;
+    
+    SelectObject(hdc, textFont);
+    RECT hintRect = {20, startY, leftWidth, startY + 25};
+    DrawText(hdc, currentLocale->addTextHint, -1, &hintRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    
+    startY += 35;
+    
+    // Рамка для ввода текста
+    RECT inputRect = {20, startY, leftWidth, startY + 150};
     HBRUSH inputBrush = CreateSolidBrush(GetButtonColor());
     HPEN inputPen = CreatePen(PS_SOLID, 2, GetBorderColor());
     SelectObject(hdc, inputBrush);
@@ -582,7 +721,7 @@ void DrawAddText(HDC hdc, RECT clientRect) {
     
     // Отображение введенного текста
     RECT textRect = {inputRect.left + 10, inputRect.top + 10, inputRect.right - 10, inputRect.bottom - 10};
-    HFONT inputFont = CreateFont(20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    HFONT inputFont = CreateFont(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Consolas");
     SelectObject(hdc, inputFont);
@@ -595,15 +734,84 @@ void DrawAddText(HDC hdc, RECT clientRect) {
         HPEN cursorPen = CreatePen(PS_SOLID, 2, GetTextColor());
         SelectObject(hdc, cursorPen);
         MoveToEx(hdc, textRect.left + textSize.cx, textRect.top, NULL);
-        LineTo(hdc, textRect.left + textSize.cx, textRect.top + 25);
+        LineTo(hdc, textRect.left + textSize.cx, textRect.top + 22);
         DeleteObject(cursorPen);
     }
     
-    // Кнопки
-    RECT saveBtn = {centerX - 100, clientRect.bottom - 140, centerX + 100, clientRect.bottom - 90};
+    // Кнопка сохранить
+    RECT saveBtn = {20, inputRect.bottom + 20, leftWidth, inputRect.bottom + 60};
     DrawButton(hdc, saveBtn, currentLocale->buttonSave);
     
-    RECT backBtn = {centerX - 100, clientRect.bottom - 70, centerX + 100, clientRect.bottom - 20};
+    // Правая часть - список сохраненных текстов
+    int rightX = clientRect.right / 2 + 10;
+    int rightWidth = clientRect.right - rightX - 20;
+    
+    SelectObject(hdc, textFont);
+    RECT listTitleRect = {rightX, 90, clientRect.right - 20, 115};
+    DrawText(hdc, currentLocale->customTextsTitle, -1, &listTitleRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    
+    // Список текстов (меньше высота элементов, больше шрифт)
+    int listY = 125;
+    int itemHeight = 60; // Уменьшено с 80
+    int maxItems = (clientRect.bottom - listY - 80) / itemHeight;
+    
+    if (customTexts.empty()) {
+        SelectObject(hdc, textFont);
+        SetTextColor(hdc, isDarkTheme ? RGB(150, 150, 160) : RGB(120, 120, 120));
+        RECT emptyRect = {rightX, listY + 50, clientRect.right - 20, listY + 80};
+        DrawText(hdc, currentLocale->noCustomTexts, -1, &emptyRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SetTextColor(hdc, GetTextColor());
+    } else {
+        HFONT listFont = CreateFont(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        
+        for (size_t i = 0; i < customTexts.size() && i < (size_t)maxItems; i++) {
+            int itemY = listY + i * itemHeight;
+            
+            // Рамка элемента
+            RECT itemRect = {rightX, itemY, clientRect.right - 20, itemY + itemHeight - 10};
+            HBRUSH itemBrush = CreateSolidBrush(GetButtonColor());
+            HPEN itemPen = CreatePen(PS_SOLID, 1, GetBorderColor());
+            SelectObject(hdc, itemBrush);
+            SelectObject(hdc, itemPen);
+            RoundRect(hdc, itemRect.left, itemRect.top, itemRect.right, itemRect.bottom, 8, 8);
+            
+            // Текст (обрезанный, больший шрифт)
+            RECT textDisplayRect = {itemRect.left + 10, itemRect.top + 5, itemRect.right - 80, itemRect.bottom - 5};
+            SelectObject(hdc, listFont);
+            SetTextColor(hdc, GetTextColor());
+            
+            std::wstring displayText = customTexts[i];
+            if (displayText.length() > 40) {
+                displayText = displayText.substr(0, 40) + L"...";
+            }
+            DrawText(hdc, displayText.c_str(), -1, &textDisplayRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            
+            // Кнопка удалить
+            RECT deleteBtn = {itemRect.right - 70, itemRect.top + 8, itemRect.right - 10, itemRect.bottom - 8};
+            HBRUSH deleteBrush = CreateSolidBrush(RGB(200, 50, 50));
+            SelectObject(hdc, deleteBrush);
+            RoundRect(hdc, deleteBtn.left, deleteBtn.top, deleteBtn.right, deleteBtn.bottom, 5, 5);
+            
+            HFONT smallFont = CreateFont(13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            SelectObject(hdc, smallFont);
+            SetTextColor(hdc, RGB(255, 255, 255));
+            DrawText(hdc, currentLocale->buttonDelete, -1, &deleteBtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            
+            DeleteObject(itemBrush);
+            DeleteObject(itemPen);
+            DeleteObject(deleteBrush);
+            DeleteObject(smallFont);
+        }
+        
+        DeleteObject(listFont);
+    }
+    
+    // Кнопка назад
+    RECT backBtn = {centerX - 100, clientRect.bottom - 60, centerX + 100, clientRect.bottom - 20};
     DrawButton(hdc, backBtn, currentLocale->buttonBack);
     
     DeleteObject(titleFont);
@@ -617,38 +825,43 @@ void DrawAddText(HDC hdc, RECT clientRect) {
 void HandleMouseClick(int x, int y, RECT clientRect) {
     int centerX = clientRect.right / 2;
     int centerY = clientRect.bottom / 2;
+    int btnWidth = 300;
+    int btnHeight = 60;
+    int spacing = 20;
+    int totalHeight = btnHeight * 3 + spacing * 2;
+    int startY = centerY - totalHeight / 2;
     
     if (currentState == STATE_MAIN_MENU) {
         // Кнопка Start
-        if (x >= centerX - 200 && x <= centerX + 200 && y >= centerY - 120 && y <= centerY - 20) {
+        if (x >= centerX - btnWidth/2 && x <= centerX + btnWidth/2 && y >= startY && y <= startY + btnHeight) {
             currentState = STATE_TRAINER;
             GenerateRandomText();
             InvalidateRect(hwndMain, NULL, TRUE);
         }
         // Кнопка Statistics
-        else if (x >= centerX - 200 && x <= centerX + 200 && y >= centerY + 10 && y <= centerY + 110) {
+        else if (x >= centerX - btnWidth/2 && x <= centerX + btnWidth/2 && y >= startY + btnHeight + spacing && y <= startY + btnHeight*2 + spacing) {
             currentState = STATE_STATISTICS;
             InvalidateRect(hwndMain, NULL, TRUE);
         }
         // Кнопка Add Text
-        else if (x >= centerX - 200 && x <= centerX + 200 && y >= centerY + 140 && y <= centerY + 240) {
+        else if (x >= centerX - btnWidth/2 && x <= centerX + btnWidth/2 && y >= startY + btnHeight*2 + spacing*2 && y <= startY + btnHeight*3 + spacing*2) {
             currentState = STATE_ADD_TEXT;
             inputBuffer.clear();
             InvalidateRect(hwndMain, NULL, TRUE);
         }
-        // Кнопка Theme
-        else if (x >= 20 && x <= 120 && y >= clientRect.bottom - 60 && y <= clientRect.bottom - 20) {
+        // Триггер темы
+        else if (x >= 20 && x <= 80 && y >= clientRect.bottom - 65 && y <= clientRect.bottom - 35) {
             isDarkTheme = !isDarkTheme;
             InvalidateRect(hwndMain, NULL, TRUE);
         }
-        // Кнопка Language
-        else if (x >= centerX - 60 && x <= centerX + 60 && y >= clientRect.bottom - 60 && y <= clientRect.bottom - 20) {
+        // Кнопка языка
+        else if (x >= 100 && x <= 200 && y >= clientRect.bottom - 70 && y <= clientRect.bottom - 30) {
             isRussianLanguage = !isRussianLanguage;
             currentLocale = isRussianLanguage ? &russianStrings : &englishStrings;
             InvalidateRect(hwndMain, NULL, TRUE);
         }
         // Кнопка Exit
-        else if (x >= clientRect.right - 120 && x <= clientRect.right - 20 && y >= clientRect.bottom - 60 && y <= clientRect.bottom - 20) {
+        else if (x >= clientRect.right - 120 && x <= clientRect.right - 20 && y >= clientRect.bottom - 70 && y <= clientRect.bottom - 30) {
             PostQuitMessage(0);
         }
     }
@@ -660,35 +873,59 @@ void HandleMouseClick(int x, int y, RECT clientRect) {
         }
     }
     else if (currentState == STATE_TRAINER) {
-        // Кнопка Back
-        if (x >= 20 && x <= 220 && y >= clientRect.bottom - 70 && y <= clientRect.bottom - 20) {
-            currentState = STATE_MAIN_MENU;
+        // Триггер выбора источника текстов
+        if (!customTexts.empty() && x >= clientRect.right - 180 && x <= clientRect.right - 120 && y >= 20 && y <= 50) {
+            currentTextSource = (currentTextSource == TEXT_SOURCE_DEFAULT) ? TEXT_SOURCE_CUSTOM : TEXT_SOURCE_DEFAULT;
+            GenerateRandomText();
             InvalidateRect(hwndMain, NULL, TRUE);
         }
-        // Кнопка New Text
-        else if (x >= clientRect.right - 220 && x <= clientRect.right - 20 && y >= clientRect.bottom - 70 && y <= clientRect.bottom - 20) {
-            GenerateRandomText();
+        // Кнопка Back
+        else if (x >= 20 && x <= 220 && y >= clientRect.bottom - 70 && y <= clientRect.bottom - 20) {
+            currentState = STATE_MAIN_MENU;
             InvalidateRect(hwndMain, NULL, TRUE);
         }
     }
     else if (currentState == STATE_ADD_TEXT) {
+        int leftWidth = clientRect.right / 2 - 30;
+        int rightX = clientRect.right / 2 + 10;
+        
         // Кнопка Save
-        if (x >= centerX - 100 && x <= centerX + 100 && y >= clientRect.bottom - 140 && y <= clientRect.bottom - 90) {
+        if (x >= 20 && x <= leftWidth && y >= 275 && y <= 315) {
             if (!inputBuffer.empty()) {
                 customTexts.push_back(inputBuffer);
                 SaveCustomTexts();
                 inputBuffer.clear();
                 MessageBox(hwndMain, 
                     isRussianLanguage ? L"Текст сохранен!" : L"Text saved!",
-                    currentLocale->appTitle, 
+                    L"Kostik Trainer", 
                     MB_OK | MB_ICONINFORMATION);
+                InvalidateRect(hwndMain, NULL, TRUE);
             }
         }
         // Кнопка Back
-        else if (x >= centerX - 100 && x <= centerX + 100 && y >= clientRect.bottom - 70 && y <= clientRect.bottom - 20) {
+        else if (x >= centerX - 100 && x <= centerX + 100 && y >= clientRect.bottom - 60 && y <= clientRect.bottom - 20) {
             currentState = STATE_MAIN_MENU;
             inputBuffer.clear();
             InvalidateRect(hwndMain, NULL, TRUE);
+        }
+        // Кнопки удаления текстов
+        else {
+            int listY = 125;
+            int itemHeight = 60; // Обновлено
+            int maxItems = (clientRect.bottom - listY - 80) / itemHeight;
+            
+            for (size_t i = 0; i < customTexts.size() && i < (size_t)maxItems; i++) {
+                int itemY = listY + i * itemHeight;
+                RECT deleteBtn = {clientRect.right - 90, itemY + 8, clientRect.right - 30, itemY + itemHeight - 18};
+                
+                if (x >= deleteBtn.left && x <= deleteBtn.right && y >= deleteBtn.top && y <= deleteBtn.bottom) {
+                    // Удаляем текст
+                    customTexts.erase(customTexts.begin() + i);
+                    SaveCustomTexts();
+                    InvalidateRect(hwndMain, NULL, TRUE);
+                    break;
+                }
+            }
         }
     }
 }
@@ -699,6 +936,7 @@ void HandleKeyPress(WPARAM wParam) {
         if (wParam == VK_BACK) {
             if (!typedText.empty()) {
                 typedText.pop_back();
+                lastCharWasCorrect = true; // Сбрасываем флаг ошибки при удалении
                 InvalidateRect(hwndMain, NULL, TRUE);
             }
         }
@@ -723,15 +961,41 @@ void HandleCharInput(WPARAM wParam) {
     if (currentState == STATE_TRAINER && trainingActive) {
         if (ch >= 32 && ch < 127) {
             if (typedText.length() < targetText.length()) {
-                typedText += ch;
-                InvalidateRect(hwndMain, NULL, TRUE);
+                // Проверяем, правильный ли символ
+                wchar_t expectedChar = targetText[typedText.length()];
+                if (ch == expectedChar) {
+                    // Правильный символ - добавляем
+                    typedText += ch;
+                    lastCharWasCorrect = true;
+                    InvalidateRect(hwndMain, NULL, TRUE);
+                } else {
+                    // Неправильный символ - помечаем что была ошибка на этой позиции
+                    if (typedText.length() < charHadError.size()) {
+                        charHadError[typedText.length()] = true;
+                    }
+                    lastCharWasCorrect = false;
+                    InvalidateRect(hwndMain, NULL, TRUE);
+                }
             }
         }
         // Поддержка кириллицы
         else if (ch >= 0x0400 && ch <= 0x04FF) {
             if (typedText.length() < targetText.length()) {
-                typedText += ch;
-                InvalidateRect(hwndMain, NULL, TRUE);
+                // Проверяем, правильный ли символ
+                wchar_t expectedChar = targetText[typedText.length()];
+                if (ch == expectedChar) {
+                    // Правильный символ - добавляем
+                    typedText += ch;
+                    lastCharWasCorrect = true;
+                    InvalidateRect(hwndMain, NULL, TRUE);
+                } else {
+                    // Неправильный символ - помечаем что была ошибка на этой позиции
+                    if (typedText.length() < charHadError.size()) {
+                        charHadError[typedText.length()] = true;
+                    }
+                    lastCharWasCorrect = false;
+                    InvalidateRect(hwndMain, NULL, TRUE);
+                }
             }
         }
     }
@@ -751,11 +1015,16 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         LoadStatistics();
         LoadCustomTexts();
         srand((unsigned int)time(NULL));
-        SetTimer(hwnd, 1, 500, NULL); // Таймер для мигания курсора
+        SetTimer(hwnd, 1, 400, NULL); // Таймер для мигания текущего символа (400ms)
         return 0;
         
     case WM_TIMER:
-        if (currentState == STATE_ADD_TEXT) {
+        if (currentState == STATE_TRAINER && trainingActive) {
+            // Переключаем состояние мигания
+            currentCharBold = !currentCharBold;
+            InvalidateRect(hwnd, NULL, FALSE); // FALSE чтобы не стирать фон
+        }
+        else if (currentState == STATE_ADD_TEXT) {
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
@@ -767,11 +1036,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         RECT clientRect;
         GetClientRect(hwnd, &clientRect);
         
-        // Двойная буферизация
+        // Двойная буферизация для устранения мигания
         HDC hdcMem = CreateCompatibleDC(hdc);
         HBITMAP hbmMem = CreateCompatibleBitmap(hdc, clientRect.right, clientRect.bottom);
         HBITMAP hbmOld = (HBITMAP)SelectObject(hdcMem, hbmMem);
         
+        // Рисуем в буфер
         switch (currentState) {
         case STATE_MAIN_MENU:
             DrawMainMenu(hdcMem, clientRect);
@@ -787,8 +1057,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             break;
         }
         
+        // Копируем буфер на экран одной операцией
         BitBlt(hdc, 0, 0, clientRect.right, clientRect.bottom, hdcMem, 0, 0, SRCCOPY);
         
+        // Очистка
         SelectObject(hdcMem, hbmOld);
         DeleteObject(hbmMem);
         DeleteDC(hdcMem);
@@ -796,6 +1068,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         EndPaint(hwnd, &ps);
         return 0;
     }
+    
+    case WM_ERASEBKGND:
+        // Не стираем фон, чтобы избежать мигания
+        return 1;
     
     case WM_LBUTTONDOWN: {
         int x = LOWORD(lParam);
