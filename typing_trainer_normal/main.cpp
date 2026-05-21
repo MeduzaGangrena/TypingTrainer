@@ -889,8 +889,8 @@ void HandleMouseClick(int x, int y, RECT clientRect) {
         int leftWidth = clientRect.right / 2 - 30;
         int rightX = clientRect.right / 2 + 10;
         
-        // Кнопка Save
-        if (x >= 20 && x <= leftWidth && y >= 275 && y <= 315) {
+        // Кнопка Save (inputRect.bottom = 125 + 150 = 275, кнопка на 295-335)
+        if (x >= 20 && x <= leftWidth && y >= 295 && y <= 335) {
             if (!inputBuffer.empty()) {
                 customTexts.push_back(inputBuffer);
                 SaveCustomTexts();
