@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/qt/qml/typing_trainer2">
+        <file>main.qml</file>
+        <file>TypingTrainer.qml</file>
+        <file>TextFileReader.cpp</file>
+        <file>TextFileReader.h</file>
+        <file>locale_data.json</file>
+    </qresource>
+</RCC>

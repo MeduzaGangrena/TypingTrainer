@@ -1,0 +1,52 @@
+{
+  "ru": {
+    "app_title": "Тренажер печати",
+    "button_press_start": "Начать тренировку",
+    "button_statistics": "Статистика",
+    "button_exit": "Выход",
+    "button_back": "Назад",
+    "button_new_text": "Новый текст",
+    "statistics_title": "Статистика",
+    "statistics_avg_speed": "Средняя скорость:",
+    "statistics_best_speed": "Лучшая скорость:",
+    "statistics_app_launches": "Запусков приложения:",
+    "statistics_completed_trainings": "Завершено тренировок:",
+    "statistics_auto_save": "Данные сохраняются автоматически",
+    "trainer_title": "Начнем тренировку",
+    "trainer_placeholder": "Печатайте здесь...",
+    "trainer_hint": "Кликните для фокуса | Зеленый: введено | Жирный черный: текущий | Черный: не введено | _ = пробел",
+    "trainer_complete": "Отлично! Завершено!",
+    "language_russian": "Русский",
+    "language_english": "Английский",
+    "training_texts": [
+      "привет мир как дела",
+      "быстрая коричневая лиса",
+      "программирование это весело"
+    ]
+  },
+  "en": {
+    "app_title": "Typing Trainer",
+    "button_press_start": "Press Start",
+    "button_statistics": "Statistics",
+    "button_exit": "Exit",
+    "button_back": "Back",
+    "button_new_text": "New Text",
+    "statistics_title": "Statistics",
+    "statistics_avg_speed": "Average Speed:",
+    "statistics_best_speed": "Best Speed:",
+    "statistics_app_launches": "App Launches:",
+    "statistics_completed_trainings": "Completed Trainings:",
+    "statistics_auto_save": "Data is automatically saved",
+    "trainer_title": "Let's start training",
+    "trainer_placeholder": "Type here...",
+    "trainer_hint": "Click to focus | Green: typed | Bold black: current | Black: not typed | _ = space",
+    "trainer_complete": "Great job! Complete!",
+    "language_russian": "Russian",
+    "language_english": "English",
+    "training_texts": [
+      "hello world how are you",
+      "the quick brown fox jumps",
+      "programming is fun and exciting"
+    ]
+  }
+}
