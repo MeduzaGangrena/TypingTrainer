@@ -2,7 +2,7 @@
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "  Typing Trainer - Сборка и запуск" -ForegroundColor Cyan
+Write-Host "  Typing Trainer - Build and Run" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -11,70 +11,70 @@ $buildDir = "$projectDir\build"
 $exePath = "$buildDir\Release\TypingTrainerNormal.exe"
 $mainCppPath = "$projectDir\main.cpp"
 
-# Исправляем кодировку main.cpp на UTF-8 BOM
-Write-Host "Проверка кодировки main.cpp..." -ForegroundColor Yellow
+# Fix main.cpp encoding to UTF-8 BOM
+Write-Host "Checking main.cpp encoding..." -ForegroundColor Yellow
 try {
     $content = Get-Content $mainCppPath -Raw -Encoding UTF8
     $utf8BOM = New-Object System.Text.UTF8Encoding $true
     [System.IO.File]::WriteAllText($mainCppPath, $content, $utf8BOM)
-    Write-Host "Кодировка установлена: UTF-8 BOM" -ForegroundColor Green
+    Write-Host "Encoding set: UTF-8 BOM" -ForegroundColor Green
 } catch {
-    Write-Host "Предупреждение: не удалось установить кодировку" -ForegroundColor Yellow
+    Write-Host "Warning: could not set encoding" -ForegroundColor Yellow
 }
 Write-Host ""
 
-# Создаем папку build если её нет
+# Create build folder if missing
 if (-not (Test-Path $buildDir)) {
     New-Item -ItemType Directory -Path $buildDir | Out-Null
 }
 
-# Переходим в папку build
+# Go to build folder
 Set-Location $buildDir
 
-# Генерация файлов сборки
-Write-Host "Генерация файлов сборки..." -ForegroundColor Yellow
+# Generate build files
+Write-Host "Generating build files..." -ForegroundColor Yellow
 cmake .. -G "Visual Studio 17 2022" -A x64
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host ""
-    Write-Host "Ошибка при генерации! Пробуем MinGW..." -ForegroundColor Red
+    Write-Host "Error! Trying MinGW..." -ForegroundColor Red
     cmake .. -G "MinGW Makefiles"
     
     if ($LASTEXITCODE -ne 0) {
         Write-Host ""
-        Write-Host "Ошибка! Установите Visual Studio или MinGW" -ForegroundColor Red
+        Write-Host "Error! Install Visual Studio or MinGW" -ForegroundColor Red
         Set-Location $PSScriptRoot
-        Read-Host "Нажмите Enter для выхода"
+        Read-Host "Press Enter to exit"
         exit 1
     }
 }
 
-# Компиляция
+# Build
 Write-Host ""
-Write-Host "Компиляция проекта..." -ForegroundColor Yellow
+Write-Host "Building project..." -ForegroundColor Yellow
 cmake --build . --config Release
 
 if ($LASTEXITCODE -ne 0) {
     Write-Host ""
-    Write-Host "Ошибка компиляции!" -ForegroundColor Red
+    Write-Host "Build error!" -ForegroundColor Red
     Set-Location $PSScriptRoot
-    Read-Host "Нажмите Enter для выхода"
+    Read-Host "Press Enter to exit"
     exit 1
 }
 
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Green
-Write-Host "  Сборка завершена успешно!" -ForegroundColor Green
+Write-Host "  Build completed successfully!" -ForegroundColor Green
 Write-Host "========================================" -ForegroundColor Green
 Write-Host ""
 
-# Запуск приложения
+# Run application
 if (Test-Path $exePath) {
-    Write-Host "Запуск приложения..." -ForegroundColor Cyan
+    Write-Host "Starting application..." -ForegroundColor Cyan
     Write-Host ""
     Start-Process $exePath
 } else {
-    Write-Host "Исполняемый файл не найден: $exePath" -ForegroundColor Red
+    Write-Host "Executable not found: $exePath" -ForegroundColor Red
 }
 
 Set-Location $PSScriptRoot

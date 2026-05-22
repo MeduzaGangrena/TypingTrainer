@@ -112,7 +112,7 @@ struct LocaleStrings {
 };
 
 LocaleStrings russianStrings = {
-    L"Kostik Trainer",
+    L"Typing Trainer",
     L"Начать тренировку",
     L"Статистика",
     L"Выход",
@@ -140,7 +140,7 @@ LocaleStrings russianStrings = {
 };
 
 LocaleStrings englishStrings = {
-    L"Kostik Trainer",
+    L"Typing Trainer",
     L"Start Training",
     L"Statistics",
     L"Exit",
@@ -1072,6 +1072,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
     case WM_ERASEBKGND:
         // Не стираем фон, чтобы избежать мигания
         return 1;
+    
+    case WM_SIZE:
+        // Перерисовка при изменении размера окна (FALSE чтобы не стирать фон - двойная буферизация)
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
     
     case WM_LBUTTONDOWN: {
         int x = LOWORD(lParam);
